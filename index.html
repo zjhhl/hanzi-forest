@@ -1238,11 +1238,6 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
     quiz = { mode: mode, qs: qs, idx: 0, firstTryOk: 0, newCards: [], results: [], locked: false };
     renderQuestion();
     showScreen('screen-quiz');
-    var preList = [];
-    qs.forEach(function(q){
-      preList.push(charClip(q.char, 'q'), charClip(q.char, 'n'), charClip(q.char, 'c'), charClip(q.char, 'r'), charClip(q.char, 'w'));
-    });
-    setTimeout(function(){ preloadClips(preList); }, 1100);
   }
 
   function renderDots(){
@@ -1320,6 +1315,14 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
       });
     });
     $('#feedback').innerHTML = '';
+
+    // 只预取本题马上会用到的 2~3 条录音，避免弱网下并发过多拖慢当前语音
+    var pre = [charClip(q.char, 'r'), charClip(q.char, 'w')];
+    if(quiz.mode === 'see') pre.push(charClip(q.char, 'n'));
+    var myPreQuiz = quiz, myPreIdx = quiz.idx;
+    setTimeout(function(){
+      if(quiz === myPreQuiz && quiz.idx === myPreIdx) preloadClips(pre);
+    }, 700);
   }
 
   function chooseOption(i, btn){
@@ -1360,6 +1363,10 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
       };
       clearTimeout(advanceSafety);
       advanceSafety = setTimeout(goNext, 12000);
+      if(quiz.idx + 1 < quiz.qs.length){
+        var nextQClip = charClip(quiz.qs[quiz.idx + 1].char, 'q');
+        setTimeout(function(){ preloadClips([nextQClip]); }, 700);
+      }
       queueSpeak(function(){
         if(quiz !== myQuiz) return;
         sayRight(q.char);
