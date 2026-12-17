@@ -1056,6 +1056,20 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
   function sayPrompt(c){ var d = BY_CHAR[c]; if(d) playClip(charClip(c, 'q'), '找一找，' + d.w + '的' + c + '，在哪里？'); }
   function sayUI(key, fallbackText){ playClip('ui/' + key + '.mp3', fallbackText); }
 
+  // 预取本局要用的录音（线上网络慢时少等几秒）；只加载不播放
+  var preloadPool = [];
+  function preloadClips(list){
+    preloadPool = [];
+    for(var i = 0; i < list.length; i++){
+      try{
+        var a = new Audio();
+        a.preload = 'auto';
+        a.src = AUDIO_BASE + list[i];
+        preloadPool.push(a);
+      }catch(e){}
+    }
+  }
+
   /* ================= 屏幕 & HUD ================= */
   function showScreen(id){
     $$('.screen').forEach(function(s){ s.classList.toggle('active', s.id === id); });
@@ -1224,6 +1238,11 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
     quiz = { mode: mode, qs: qs, idx: 0, firstTryOk: 0, newCards: [], results: [], locked: false };
     renderQuestion();
     showScreen('screen-quiz');
+    var preList = [];
+    qs.forEach(function(q){
+      preList.push(charClip(q.char, 'q'), charClip(q.char, 'n'), charClip(q.char, 'c'), charClip(q.char, 'r'), charClip(q.char, 'w'));
+    });
+    setTimeout(function(){ preloadClips(preList); }, 1100);
   }
 
   function renderDots(){
@@ -1420,6 +1439,9 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
     mem = { cards: cards, picks: picks, sel: [], moves: 0, matched: 0, busy: false, newCards: [] };
     renderMemory();
     showScreen('screen-memory');
+    setTimeout(function(){
+      preloadClips(picks.map(function(c){ return charClip(c, 'c'); }));
+    }, 500);
   }
 
   function renderMemory(){
@@ -1688,13 +1710,16 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
     applySoundUI();
     renderHome();
     bind();
-    // 预加载题目图片，避免答题时闪烁
+    // 预加载题目图片与界面语音，避免答题时等待
     setTimeout(function(){
       DATA.forEach(function(d){
         var im = new Image();
         im.src = IMG + d.c + '.webp';
       });
     }, 450);
+    setTimeout(function(){
+      preloadClips(['ui/sound_on.mp3', 'ui/praise1.mp3', 'ui/praise2.mp3', 'ui/praise3.mp3', 'ui/memory_win.mp3']);
+    }, 1000);
   }
 
   init();
