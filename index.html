@@ -25,17 +25,21 @@
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;padding:0}
+html{background:var(--bg)}
 body{
   min-height:100vh; min-height:100dvh; color:var(--ink); font-family:var(--font-round);
   -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
+  background:transparent;
+  overflow-x:hidden;
+  -webkit-text-size-adjust:100%;
+}
+/* 氛围渐变交给 fixed 伪元素：替代 background-attachment:fixed，移动端滚动更顺滑 */
+body::after{
+  content:""; position:fixed; inset:0; z-index:-1; pointer-events:none;
   background:
     radial-gradient(900px 500px at 92% -10%, #FFE7B8 0%, rgba(255,231,184,0) 60%),
     radial-gradient(700px 420px at -8% 6%, #D8F3E4 0%, rgba(216,243,228,0) 60%),
-    radial-gradient(680px 500px at 50% 114%, #FFE0D0 0%, rgba(255,224,208,0) 62%),
-    var(--bg);
-  background-attachment:fixed;
-  overflow-x:hidden;
-  -webkit-text-size-adjust:100%;
+    radial-gradient(680px 500px at 50% 114%, #FFE0D0 0%, rgba(255,224,208,0) 62%);
 }
 body::before{
   content:""; position:fixed; inset:0; pointer-events:none; opacity:.55; z-index:0;
@@ -835,6 +839,34 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
     return a;
   }
 
+  /* 限流预加载图片：最多同时并发 N 张，弱网下不抢占当前页面资源 */
+  function preloadImages(urls, concurrent){
+    var idx = 0;
+    function next(){
+      if(idx >= urls.length) return;
+      var im = new Image();
+      im.onload = im.onerror = function(){ next(); };
+      im.src = urls[idx++];
+    }
+    for(var k = 0; k < (concurrent || 6); k++) next();
+  }
+
+  /* 裂图兜底：图片加载失败时换成带汉字的 SVG 占位图，避免影响作答 */
+  function placeholderSrc(txt){
+    var inner = txt
+      ? '<text x="100" y="124" font-size="96" text-anchor="middle" fill="#B5A292" font-family="Kaiti SC,STKaiti,KaiTi,serif">' + txt + '</text>'
+      : '<circle cx="100" cy="100" r="34" fill="#E7D7BE"/>';
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" rx="26" fill="#F7E7CE"/>' + inner + '</svg>';
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  }
+  function onImgError(e){
+    var t = e.target;
+    if(!t || t.tagName !== 'IMG' || t.dataset.fb) return;
+    t.dataset.fb = '1';
+    var m = decodeURIComponent(t.getAttribute('src') || '').match(/\/([^\/.]{1,2})\.webp(?:\?|$)/);
+    t.src = placeholderSrc(m ? m[1] : '');
+  }
+
   /* ================= 存档 ================= */
   var KEY = 'hanzi-forest-v1';
   var state = { stars: 0, collected: [], sound: true };
@@ -1057,15 +1089,19 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
   function sayUI(key, fallbackText){ playClip('ui/' + key + '.mp3', fallbackText); }
 
   // 预取本局要用的录音（线上网络慢时少等几秒）；只加载不播放
+  // 复用固定数量的 Audio 元素做预载池，避免反复创建对象
   var preloadPool = [];
   function preloadClips(list){
-    preloadPool = [];
     for(var i = 0; i < list.length; i++){
       try{
-        var a = new Audio();
-        a.preload = 'auto';
-        a.src = AUDIO_BASE + list[i];
-        preloadPool.push(a);
+        var a = preloadPool[i];
+        if(!a){
+          a = new Audio();
+          a.preload = 'auto';
+          preloadPool[i] = a;
+        }
+        var url = AUDIO_BASE + list[i];
+        if(a.getAttribute('src') !== url){ a.src = url; a.load(); }
       }catch(e){}
     }
   }
@@ -1303,9 +1339,9 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
     var box = $('#options');
     box.innerHTML = q.options.map(function(c, i){
       if(quiz.mode === 'see'){
-        return '<button class="opt opt-char" data-i="' + i + '" style="--i:' + i + '" aria-label="选项' + (i + 1) + '"><span class="hz">' + c + '</span></button>';
+        return '<button class="opt opt-char" data-i="' + i + '" style="--i:' + i + '" aria-label="选项' + (i + 1) + '，汉字' + c + '"><span class="hz">' + c + '</span></button>';
       }
-      return '<button class="opt opt-pic" data-i="' + i + '" style="--i:' + i + '" aria-label="选项' + (i + 1) + '">' +
+      return '<button class="opt opt-pic" data-i="' + i + '" style="--i:' + i + '" aria-label="选项' + (i + 1) + '的图片">' +
                '<img src="' + IMG + c + '.webp" alt="选项图片" draggable="false"><span class="tag">' + c + '</span>' +
              '</button>';
     }).join('');
@@ -1704,8 +1740,17 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
       sayName(modalChar);
     });
     document.addEventListener('pointerdown', unlockAudio, { once: true });
+    document.addEventListener('error', onImgError, true);
     document.addEventListener('keydown', function(e){
-      if(e.key === 'Escape') closeModal();
+      if(e.key === 'Escape'){ closeModal(); return; }
+      // 桌面端：答题页按 1/2/3 直接选择对应选项
+      if(quiz && !quiz.locked){
+        var n = parseInt(e.key, 10);
+        if(n >= 1 && n <= 3){
+          var btn = $$('#options .opt')[n - 1];
+          if(btn) btn.click();
+        }
+      }
     });
     document.addEventListener('visibilitychange', function(){
       if(document.hidden) stopSpeech();
@@ -1717,12 +1762,9 @@ img{-webkit-user-drag:none; -webkit-touch-callout:none; user-select:none}
     applySoundUI();
     renderHome();
     bind();
-    // 预加载题目图片与界面语音，避免答题时等待
+    // 预加载题目图片与界面语音，避免答题时等待；图片限流并发，弱网更稳
     setTimeout(function(){
-      DATA.forEach(function(d){
-        var im = new Image();
-        im.src = IMG + d.c + '.webp';
-      });
+      preloadImages(DATA.map(function(d){ return IMG + d.c + '.webp'; }), 6);
     }, 450);
     setTimeout(function(){
       preloadClips(['ui/sound_on.mp3', 'ui/praise1.mp3', 'ui/praise2.mp3', 'ui/praise3.mp3', 'ui/memory_win.mp3']);
